@@ -7,3 +7,5 @@ A tiny HTTP server for checking how an edge proxy rewrites cookies.
 - `/sse` streams three server-sent events a second apart, with a `Set-Cookie`.
 
 Standard library only; listens on `$PORT` (default 8080).
+
+Optional outbound checks, logged at start and every 30 s (targets from env, none built in): `CHECK_URLS` (status of each URL), `CHECK_BODY` (body of each URL, e.g. an address echo), `CHECK_CLOSED` (`host:port` pairs expected not to connect).

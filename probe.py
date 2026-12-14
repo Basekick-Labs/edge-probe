@@ -55,6 +55,39 @@ def handle(c):
     finally:
         c.close()
 
+# Outbound checks from inside the pod, logged at start and every 30 s while
+# the app runs, from env (nothing here names an address):
+#   CHECK_URLS   comma-separated https URLs: logs each one's status
+#   CHECK_BODY   comma-separated URLs whose body is logged (e.g. an
+#                address echo, to see the pod's egress address)
+#   CHECK_CLOSED comma-separated host:port pairs that must not connect
+def checks():
+    import urllib.request, urllib.error
+    while True:
+        for u in filter(None, os.environ.get("CHECK_URLS", "").split(",")):
+            try:
+                r = urllib.request.urlopen(u, timeout=10); print("check url", u, r.status, flush=True)
+            except urllib.error.HTTPError as e:
+                body = e.read(300).decode("utf-8", "replace").replace("\n", " ")
+                print("check url", u, e.code, body[:200], flush=True)
+            except Exception as e:
+                print("check url", u, "error", repr(e)[:200], flush=True)
+        for u in filter(None, os.environ.get("CHECK_BODY", "").split(",")):
+            try:
+                print("check body", u, urllib.request.urlopen(u, timeout=10).read(200).decode().strip(), flush=True)
+            except Exception as e:
+                print("check body", u, "error", repr(e)[:200], flush=True)
+        for hp in filter(None, os.environ.get("CHECK_CLOSED", "").split(",")):
+            h, p = hp.rsplit(":", 1)
+            try:
+                socket.create_connection((h, int(p)), timeout=5).close(); print("check closed", hp, "OPEN", flush=True)
+            except Exception as e:
+                print("check closed", hp, "closed", type(e).__name__, flush=True)
+        time.sleep(30)
+
+if any(os.environ.get(k) for k in ("CHECK_URLS", "CHECK_BODY", "CHECK_CLOSED")):
+    threading.Thread(target=checks, daemon=True).start()
+
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("0.0.0.0", int(os.environ.get("PORT", "8080"))))
