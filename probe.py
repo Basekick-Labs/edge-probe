@@ -23,6 +23,18 @@ def handle(c):
         lines = head.decode("latin-1").split("\r\n")
         path = lines[0].split(" ")[1]
         hdr = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        # Expect: 100-continue: answer 100 itself (as Go, nginx and others do),
+        # then read the body, then answer as usual.
+        if hdr.get("expect", "").lower() == "100-continue":
+            c.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+        n = int(hdr.get("content-length", "0") or "0")
+        while len(rest) < n:
+            d = c.recv(65536)
+            if not d:
+                return
+            rest += d
+        if n:
+            rest = rest[n:]
         if path.startswith("/ws") and hdr.get("upgrade", "").lower() == "websocket":
             acc = base64.b64encode(hashlib.sha1((hdr.get("sec-websocket-key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
             c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc +

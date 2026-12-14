@@ -2,7 +2,7 @@
 
 A tiny HTTP server for checking how an edge proxy rewrites cookies.
 
-- `/` answers with five separate `Set-Cookie` headers, some with a `Domain` attribute.
+- `/` answers with five separate `Set-Cookie` headers, some with a `Domain` attribute. A request with `Expect: 100-continue` gets the server's own `100 Continue` before its body is read.
 - `/ws` upgrades to a websocket (its `101` carries a `Set-Cookie`) and echoes text frames.
 - `/sse` streams three server-sent events a second apart, with a `Set-Cookie`.
 
