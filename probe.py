@@ -2,6 +2,30 @@
 # w on /ws (then a frame echo), and three server-sent events a second apart
 # on /sse (carrying s). Stdlib only; listens on $PORT.
 import base64, hashlib, os, socket, threading, time
+from urllib.parse import parse_qs, urlsplit
+
+# #451's bulk paths: a fixed 1 MiB block of random bytes, repeated. Random
+# bytes, and the edge has no compression middleware (and the client asks
+# for no encoding): nothing on the way shrinks them.
+MIB = 1 << 20
+BLOCK = os.urandom(MIB)
+FRAME = 65535  # a binary frame's payload: a 4-byte header each (126 + 16-bit length)
+
+def mib(path, key):
+    try:
+        n = int(parse_qs(urlsplit(path).query).get(key, ["0"])[0])
+    except ValueError:
+        return 0
+    return n if 0 < n <= 2048 else 0
+
+def chunks(total, size=FRAME):
+    """total bytes of BLOCK, repeated, in pieces of at most size."""
+    sent = 0
+    while sent < total:
+        off = sent % MIB
+        n = min(size, total - sent, MIB - off)
+        yield BLOCK[off:off + n]
+        sent += n
 
 COOKIES = [
     "a=1; Domain=basekick.dev",
@@ -39,6 +63,34 @@ def handle(c):
             acc = base64.b64encode(hashlib.sha1((hdr.get("sec-websocket-key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
             c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc +
                       b"\r\nSet-Cookie: w=1; Domain=basekick.dev\r\n\r\n")
+            push = mib(path, "push")
+            if push:
+                # #451: N MiB down in binary frames (frame=<bytes>, 1–65535;
+                # default 65535), then a close frame; then the close is
+                # finished cleanly (our side shut, the peer's read to its
+                # end), so the edge sees the handler return and nothing is
+                # cut by a reset.
+                try:
+                    size = int(parse_qs(urlsplit(path).query).get("frame", [str(FRAME)])[0])
+                except ValueError:
+                    size = FRAME
+                size = size if 0 < size <= FRAME else FRAME
+                t0, frames = time.time(), 0
+                for piece in chunks(push * MIB, size):
+                    n = len(piece)
+                    hdr = bytes([0x82, n]) if n < 126 else bytes([0x82, 126]) + n.to_bytes(2, "big")
+                    c.sendall(hdr + piece)
+                    frames += 1
+                c.sendall(bytes([0x88, 2]) + (1000).to_bytes(2, "big"))
+                c.shutdown(socket.SHUT_WR)
+                c.settimeout(5)
+                try:
+                    while c.recv(65536):
+                        pass
+                except OSError:
+                    pass
+                print("ws push", push, "MiB", frames, "frames", size, "bytes each", "%.1fs" % (time.time() - t0), flush=True)
+                return
             data = rest
             while True:
                 while len(data) < 6:
@@ -53,6 +105,13 @@ def handle(c):
                 msg = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
                 c.sendall(bytes([0x81, len(msg)]) + msg)
                 data = data[6 + n:]
+        elif path.startswith("/blob"):
+            # #451's control: N MiB in one plain response the edge meters.
+            n = mib(path, "mb") * MIB
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % n)
+            for piece in chunks(n):
+                c.sendall(piece)
+            print("blob", n, "bytes", flush=True)
         elif path.startswith("/sse"):
             c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nSet-Cookie: s=1; Domain=basekick.dev\r\nTransfer-Encoding: chunked\r\n\r\n")
             for i in range(3):

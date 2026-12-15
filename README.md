@@ -5,6 +5,8 @@ A tiny HTTP server for checking how an edge proxy rewrites cookies.
 - `/` answers with five separate `Set-Cookie` headers, some with a `Domain` attribute. A request with `Expect: 100-continue` gets the server's own `100 Continue` before its body is read.
 - `/ws` upgrades to a websocket (its `101` carries a `Set-Cookie`) and echoes text frames.
 - `/sse` streams three server-sent events a second apart, with a `Set-Cookie`.
+- `/ws?push=N[&frame=B]` (#451): after the `101`, sends N MiB (1–2048) of random bytes in binary frames of B bytes (1–65,535; default 65,535), then a close frame, and finishes the close cleanly.
+- `/blob?mb=N` (#451): an HTTP `200` with `Content-Length` N MiB of the same bytes.
 
 Standard library only; listens on `$PORT` (default 8080).
 
