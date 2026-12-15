@@ -10,4 +10,6 @@ A tiny HTTP server for checking how an edge proxy rewrites cookies.
 
 Standard library only; listens on `$PORT` (default 8080).
 
-Optional outbound checks, logged at start and every 30 s (targets from env, none built in): `CHECK_URLS` (status of each URL), `CHECK_BODY` (body of each URL, e.g. an address echo), `CHECK_CLOSED` (`host:port` pairs expected not to connect).
+Optional outbound checks, logged at start and every 30 s (targets from env, none built in): `CHECK_URLS` (status of each URL), `CHECK_BODY` (body of each URL, e.g. an address echo), `CHECK_COOKIES` (each URL's `Set-Cookie` headers), `CHECK_WS` (a websocket URL: its status line, cookies and an echo), `CHECK_CLOSED` (`host:port` pairs expected not to connect).
+
+Also `/data?size=N&unit=KB|MB|GB` (N units of bytes) and `?wait=20s` on any path (answer after that long), as `traefik/whoami` offers.

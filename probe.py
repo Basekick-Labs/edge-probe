@@ -59,6 +59,21 @@ def handle(c):
             rest += d
         if n:
             rest = rest[n:]
+        from urllib.parse import urlsplit, parse_qs
+        u = urlsplit(path)
+        qs = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if "wait" in qs:  # /?wait=20s: answer after that long (an edge limiter test)
+            time.sleep(min(float(qs["wait"].rstrip("s") or 0), 120))
+        if u.path == "/data":  # /data?size=N&unit=KB|MB|GB: N units of bytes
+            unit = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}.get(qs.get("unit", "MB").upper(), 1 << 20)
+            total = int(float(qs.get("size", "1")) * unit)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % total)
+            chunk = b"x" * (1 << 20)
+            while total > 0:
+                n = min(total, len(chunk))
+                c.sendall(chunk[:n])
+                total -= n
+            return
         if path.startswith("/ws") and hdr.get("upgrade", "").lower() == "websocket":
             acc = base64.b64encode(hashlib.sha1((hdr.get("sec-websocket-key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
             c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc +
@@ -148,6 +163,35 @@ def checks():
                 print("check body", u, urllib.request.urlopen(u, timeout=10).read(200).decode().strip(), flush=True)
             except Exception as e:
                 print("check body", u, "error", repr(e)[:200], flush=True)
+        for u in filter(None, os.environ.get("CHECK_COOKIES", "").split(",")):
+            try:
+                r = urllib.request.urlopen(u, timeout=10)
+                print("check cookies", u, r.status, r.headers.get_all("Set-Cookie"), flush=True)
+            except Exception as e:
+                print("check cookies", u, "error", repr(e)[:200], flush=True)
+        for u in filter(None, os.environ.get("CHECK_WS", "").split(",")):
+            try:
+                import ssl, base64 as b64
+                h = u.split("//", 1)[1].split("/", 1)[0]
+                p = "/" + u.split("//", 1)[1].split("/", 1)[1] if "/" in u.split("//", 1)[1] else "/"
+                ws = ssl.create_default_context().wrap_socket(socket.create_connection((h, 443), timeout=10), server_hostname=h)
+                ws.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (p, h, b64.b64encode(os.urandom(16)).decode())).encode())
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    d = ws.recv(4096)
+                    if not d:
+                        break
+                    buf += d
+                head, rest = buf.split(b"\r\n\r\n", 1)
+                lines = head.decode("latin-1").split("\r\n")
+                msg, mask = b"ping-from-pod", os.urandom(4)
+                ws.sendall(bytes([0x81, 0x80 | len(msg)]) + mask + bytes(x ^ mask[i % 4] for i, x in enumerate(msg)))
+                while len(rest) < 2 + len(msg):
+                    rest += ws.recv(4096)
+                print("check ws", u, lines[0], [l for l in lines if l.lower().startswith("set-cookie")], "echo", rest[2:2 + rest[1]].decode(), flush=True)
+                ws.close()
+            except Exception as e:
+                print("check ws", u, "error", repr(e)[:200], flush=True)
         for hp in filter(None, os.environ.get("CHECK_CLOSED", "").split(",")):
             h, p = hp.rsplit(":", 1)
             try:
@@ -156,7 +200,7 @@ def checks():
                 print("check closed", hp, "closed", type(e).__name__, flush=True)
         time.sleep(30)
 
-if any(os.environ.get(k) for k in ("CHECK_URLS", "CHECK_BODY", "CHECK_CLOSED")):
+if any(os.environ.get(k) for k in ("CHECK_URLS", "CHECK_BODY", "CHECK_CLOSED", "CHECK_COOKIES", "CHECK_WS")):
     threading.Thread(target=checks, daemon=True).start()
 
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
