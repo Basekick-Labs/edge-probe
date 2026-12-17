@@ -127,6 +127,36 @@ def handle(c):
             for piece in chunks(n):
                 c.sendall(piece)
             print("blob", n, "bytes", flush=True)
+        elif path.startswith("/upload"):
+            # #451 (B)'s probe: on this request, POST N MiB of the same bytes
+            # straight to $UPLOAD_URL (an https URL from env; none built
+            # in), then answer what it sent. The pod's own internet traffic,
+            # timed by whoever calls this.
+            import http.client
+            target, n = os.environ.get("UPLOAD_URL", ""), mib(path, "mb") * MIB
+            if not target.startswith("https://") or not n:
+                body = b"set UPLOAD_URL (https) and ask /upload?mb=N, N 1-2048\n"
+                c.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
+                return
+            t = urlsplit(target)
+            t0 = time.time()
+            try:
+                h = http.client.HTTPSConnection(t.hostname, t.port or 443, timeout=300)
+                h.putrequest("POST", (t.path or "/") + ("?" + t.query if t.query else ""))
+                h.putheader("Content-Type", "application/octet-stream")
+                h.putheader("Content-Length", str(n))
+                h.endheaders()
+                for piece in chunks(n, MIB):
+                    h.send(piece)
+                r = h.getresponse()
+                r.read()
+                result = "sent %d bytes to %s: %d in %.1fs\n" % (n, t.hostname, r.status, time.time() - t0)
+                h.close()
+            except Exception as e:
+                result = "upload failed after %.1fs: %s\n" % (time.time() - t0, repr(e)[:200])
+            print("upload", result.strip(), flush=True)
+            body = result.encode()
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
         elif path.startswith("/sse"):
             c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nSet-Cookie: s=1; Domain=basekick.dev\r\nTransfer-Encoding: chunked\r\n\r\n")
             for i in range(3):

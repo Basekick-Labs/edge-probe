@@ -7,6 +7,7 @@ A tiny HTTP server for checking how an edge proxy rewrites cookies.
 - `/sse` streams three server-sent events a second apart, with a `Set-Cookie`.
 - `/ws?push=N[&frame=B]` (#451): after the `101`, sends N MiB (1–2048) of random bytes in binary frames of B bytes (1–65,535; default 65,535), then a close frame, and finishes the close cleanly.
 - `/blob?mb=N` (#451): an HTTP `200` with `Content-Length` N MiB of the same bytes.
+- `/upload?mb=N` (#451): POSTs N MiB (1–2048) of the same bytes to `$UPLOAD_URL` (an https URL; none built in), then answers how many bytes it sent, the status and the time. The pod's own internet traffic, at a moment the caller picks.
 
 Standard library only; listens on `$PORT` (default 8080).
 
